@@ -612,6 +612,37 @@ bun run bench:internals  # In-process crypto/JWT/Zod benchmarks
 bun run bench:stress     # Progressive load / stress test
 ```
 
+## Agent Skills
+
+Syntra ships with [Claude Code Skills](https://github.com/anthropics/skills) — structured guides that help AI agents work with your backend more effectively. Skills are in `.claude/skills/` and auto-load when connected via MCP.
+
+| Skill | Description |
+|---|---|
+| `syntra-setup` | Initialize and configure a Syntra backend, verify connection, bootstrap a project |
+| `syntra-db` | Database workflows: schema design, CRUD, filters, raw SQL, migrations |
+| `syntra-auth` | Authentication: users, OAuth providers, OTP, email verification, password policies |
+| `syntra-storage` | File storage: buckets, uploads, downloads, signed URLs, S3 compatibility |
+| `syntra-ai` | AI features: chat completions, image generation, embeddings, vector search (RAG) |
+| `syntra-functions` | Edge functions on Deno runtime + scheduled cron jobs |
+| `syntra-status` | System diagnostics: health checks, audit logs, usage stats, troubleshooting |
+
+### Install skills in your project
+
+Copy the `.claude/skills/` directory into your project:
+
+```bash
+# From the Syntra repo
+cp -r .claude/skills/syntra-* /path/to/your-project/.claude/skills/
+```
+
+Or install individual skills:
+
+```bash
+cp -r .claude/skills/syntra-db /path/to/your-project/.claude/skills/
+```
+
+Skills work with Claude Code, Cursor, and any MCP-compatible agent.
+
 ## License
 
 Apache-2.0

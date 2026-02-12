@@ -5,4 +5,5 @@ dist/
 data/
 .DS_Store
 Thumbs.db
-.claude/
+.claude/*
+!.claude/skills/
