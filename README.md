@@ -32,91 +32,285 @@ syntra/
 └── .env.example
 ```
 
-## Quick Start
+## Installation
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) >= 1.0
-- [Docker](https://www.docker.com/) and Docker Compose
-- PostgreSQL 15 (or use Docker)
+| Dependency | Version | Required |
+|---|---|---|
+| [Bun](https://bun.sh/) | >= 1.0 | Yes |
+| [Docker](https://www.docker.com/) + Docker Compose | Latest | Yes (for PostgreSQL) |
+| [PostgreSQL](https://www.postgresql.org/) | 15+ with pgvector | Only if not using Docker |
 
-### Setup
+### Option A: Docker Compose (recommended)
+
+Everything runs in containers. Only Docker is required.
 
 ```bash
-# Clone and install
-git clone <repo-url> && cd syntra
+# 1. Clone the repository
+git clone https://github.com/MauricioPerera/syntra.git
+cd syntra
+
+# 2. Create your environment file
+cp .env.example .env
+```
+
+Generate security keys and edit `.env`:
+
+```bash
+# Linux/macOS:
+openssl rand -base64 32   # copy → JWT_SECRET
+openssl rand -base64 32   # copy → ENCRYPTION_KEY
+
+# Windows (PowerShell):
+[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Max 256 }) -as [byte[]])
+```
+
+Fill in the required values in `.env`:
+
+```env
+JWT_SECRET=<generated-key>
+ENCRYPTION_KEY=<generated-key>
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=your-secure-password
+POSTGRES_PASSWORD=your-db-password
+```
+
+```bash
+# 3. Start all services
+docker compose up -d
+
+# 4. Verify
+curl http://localhost:7130/api/health
+# → {"success":true,"statusCode":200,"data":{"status":"ok",...}}
+```
+
+This starts three containers:
+
+| Service | Port | Image | Description |
+|---|---|---|---|
+| postgres | 5432 | `pgvector/pgvector:pg15` | PostgreSQL 15 + pgvector |
+| syntra | 7130 | `oven/bun:1-alpine` | API server (auto-installs deps + hot reload) |
+| deno | 7133 | `denoland/deno:alpine-2.0.6` | Serverless functions runtime |
+
+The database is automatically initialized with schemas, extensions (`pgcrypto`, `uuid-ossp`, `vector`), roles (`anon`, `authenticated`), and all migrations run on first startup.
+
+### Option B: Local development (Bun + Docker PostgreSQL)
+
+Run Syntra locally with Bun for faster iteration. Docker only for PostgreSQL.
+
+```bash
+# 1. Clone and install
+git clone https://github.com/MauricioPerera/syntra.git
+cd syntra
 bun install
 
-# Configure environment
+# 2. Configure environment
 cp .env.example .env
-# Edit .env — fill in JWT_SECRET, ENCRYPTION_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
-```
+# Edit .env — fill in JWT_SECRET, ENCRYPTION_KEY, ADMIN_EMAIL, ADMIN_PASSWORD, POSTGRES_PASSWORD
 
-Generate required secrets:
-
-```bash
-openssl rand -base64 32  # use for JWT_SECRET
-openssl rand -base64 32  # use for ENCRYPTION_KEY
-```
-
-### Run with Docker
-
-```bash
-docker compose up
-```
-
-This starts three services:
-
-| Service | Port | Description |
-|---|---|---|
-| postgres | 5432 | PostgreSQL 15 Alpine |
-| syntra | 7130 | Main API (Bun) |
-| deno | 7133 | Functions runtime (Deno) |
-
-### Run Locally (development)
-
-```bash
-# Start PostgreSQL (via Docker or local install)
+# 3. Start PostgreSQL
 docker compose up postgres -d
 
-# Start the backend with hot reload
+# 4. Wait for PostgreSQL to be ready
+docker compose ps   # should show "healthy"
+
+# 5. Start Syntra with hot reload
 bun run dev
 ```
+
+The server starts at `http://localhost:7130`. Migrations run automatically.
+
+### Option C: Manual PostgreSQL (no Docker)
+
+For existing PostgreSQL 15+ instances:
+
+```bash
+# 1. Create database and run init script
+psql -U postgres -c "CREATE DATABASE syntra;"
+psql -U postgres -d syntra -f deploy/docker-init/db/00-init.sql
+
+# 2. Install pgvector extension (required for AI vector features)
+#    Ubuntu/Debian:
+sudo apt install postgresql-15-pgvector
+#    macOS:
+brew install pgvector
+
+# 3. Clone and install
+git clone https://github.com/MauricioPerera/syntra.git
+cd syntra
+bun install
+cp .env.example .env
+
+# 4. Edit .env — point to your PostgreSQL instance
+#    POSTGRES_HOST=localhost
+#    POSTGRES_PORT=5432
+#    POSTGRES_DB=syntra
+#    POSTGRES_USER=postgres
+#    POSTGRES_PASSWORD=your-password
+#    + JWT_SECRET, ENCRYPTION_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
+
+# 5. Start
+bun run dev
+```
+
+### Option D: Production (Linux server)
+
+```bash
+# 1. Install Bun
+curl -fsSL https://bun.sh/install | bash
+source ~/.bashrc
+
+# 2. Clone and install
+git clone https://github.com/MauricioPerera/syntra.git /opt/syntra
+cd /opt/syntra
+bun install --production
+
+# 3. Configure environment
+cp .env.example .env
+# Edit .env:
+#   NODE_ENV=production
+#   JWT_SECRET=<openssl rand -base64 32>
+#   ENCRYPTION_KEY=<openssl rand -base64 32>
+#   ADMIN_EMAIL=admin@yourdomain.com
+#   ADMIN_PASSWORD=<strong-password>
+#   POSTGRES_HOST=<your-db-host>
+#   POSTGRES_PASSWORD=<your-db-password>
+#   CORS_ORIGINS=https://yourdomain.com
+
+# 4. Start PostgreSQL (Docker or system service)
+docker compose up postgres -d
+
+# 5. Start Syntra
+bun run start
+```
+
+#### systemd service (optional)
+
+```bash
+cat > /etc/systemd/system/syntra.service << 'EOF'
+[Unit]
+Description=Syntra BaaS
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/syntra
+ExecStart=/root/.bun/bin/bun run start
+Restart=on-failure
+RestartSec=5
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable syntra
+systemctl start syntra
+```
+
+### Post-installation
+
+#### 1. Verify the server
+
+```bash
+curl http://localhost:7130/api/health
+```
+
+#### 2. Get an API key (for MCP / programmatic access)
+
+```bash
+# Login as admin
+TOKEN=$(curl -s -X POST http://localhost:7130/api/auth/admin/sessions \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"your-password"}' \
+  | jq -r '.data.accessToken')
+
+# Generate API key
+curl -X POST http://localhost:7130/api/secrets/rotate-api-key \
+  -H "Authorization: Bearer $TOKEN" \
+  | jq '.data.apiKey'
+```
+
+#### 3. Connect an AI agent
+
+Add to your MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "syntra": {
+      "type": "streamable-http",
+      "url": "http://localhost:7130/api/mcp",
+      "headers": { "X-API-Key": "ik_your_api_key" }
+    }
+  }
+}
+```
+
+| Client | Config file |
+|---|---|
+| Claude Code | `~/.claude.json` |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Cursor | `.cursor/mcp.json` in your project |
+
+#### 4. Explore
+
+- API docs: `http://localhost:7130/api/docs`
+- Health check: `http://localhost:7130/api/health`
+- All 105 MCP tools are auto-discovered by connected AI agents
 
 ## Environment Variables
 
 ### Required
 
+| Variable | Validation | Description |
+|---|---|---|
+| `JWT_SECRET` | min 32 chars | Token signing key |
+| `ADMIN_EMAIL` | valid email | Initial admin user email |
+| `ADMIN_PASSWORD` | min 8 chars | Initial admin password |
+| `POSTGRES_PASSWORD` | non-empty | Database password |
+
+### Optional (with defaults)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `7130` | Server port |
+| `NODE_ENV` | `development` | `development`, `production`, or `test` |
+| `ENCRYPTION_KEY` | — | AES-256-GCM key for secrets (min 32 chars) |
+| `POSTGRES_HOST` | `localhost` | Database host |
+| `POSTGRES_PORT` | `5432` | Database port |
+| `POSTGRES_DB` | `syntra` | Database name |
+| `POSTGRES_USER` | `postgres` | Database user |
+| `CORS_ORIGINS` | `http://localhost:7131` | Comma-separated allowed origins |
+| `STORAGE_PROVIDER` | `local` | `local` or `s3` |
+| `LOCAL_STORAGE_PATH` | `./data/storage` | Path for local file storage |
+| `DENO_RUNTIME_URL` | `http://localhost:7133` | Deno functions runtime URL |
+| `LOGS_DIR` | `./data/logs` | Log files directory |
+
+### Optional integrations
+
 | Variable | Description |
 |---|---|
-| `JWT_SECRET` | Token signing key (min 32 chars) |
-| `ENCRYPTION_KEY` | Secret encryption key (min 32 chars) |
-| `ADMIN_EMAIL` | Initial admin user email |
-| `ADMIN_PASSWORD` | Initial admin password (min 8 chars) |
-| `POSTGRES_PASSWORD` | Database password |
-
-### Optional
-
-| Variable | Description |
-|---|---|
-| `PORT` | Server port (default: `7130`) |
-| `NODE_ENV` | `development` or `production` |
-| `CORS_ORIGINS` | Comma-separated allowed origins |
-| `AWS_S3_BUCKET` | S3 bucket for cloud storage |
-| `AWS_REGION` | AWS region |
-| `AWS_ACCESS_KEY_ID` | AWS credentials |
-| `AWS_SECRET_ACCESS_KEY` | AWS credentials |
-| `AWS_CLOUDFRONT_URL` | CloudFront distribution URL |
-| `DENO_RUNTIME_URL` | Deno runtime URL (default: `http://localhost:7133`) |
-| `OPENROUTER_API_KEY` | API key for AI features |
+| `S3_BUCKET` | S3-compatible bucket name |
+| `S3_REGION` | S3 region |
+| `S3_ACCESS_KEY` | S3 access key |
+| `S3_SECRET_KEY` | S3 secret key |
+| `S3_ENDPOINT` | Custom endpoint (MinIO, Cloudflare R2, etc.) |
+| `OPENROUTER_API_KEY` | AI features (chat, embeddings, images) |
 | `VERCEL_TOKEN` | Vercel deployment integration |
-| `EMAIL_FROM` | Sender address for transactional emails |
+| `VERCEL_TEAM_ID` | Vercel team ID |
+| `VERCEL_PROJECT_ID` | Vercel project ID |
+| `DENO_SUBHOSTING_TOKEN` | Deno Deploy subhosting |
+| `DENO_SUBHOSTING_ORG_ID` | Deno Deploy organization |
+| `EMAIL_FROM` | Sender address for emails |
 | `SMTP_HOST` | SMTP server host |
 | `SMTP_PORT` | SMTP port (default: `587`) |
-| `SMTP_USER` | SMTP credentials |
-| `SMTP_PASS` | SMTP credentials |
-| `LOGS_DIR` | Log files directory (default: `./data/logs`) |
-| `STORAGE_DIR` | Local storage directory (default: `./data/storage`) |
+| `SMTP_USER` | SMTP username |
+| `SMTP_PASS` | SMTP password |
+
+All variables are validated with Zod on startup. Missing or invalid required variables produce clear error messages and prevent the server from starting.
 
 ## API Reference
 
