@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-syntra}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/docker-init/db/00-init.sql:/docker-entrypoint-initdb.d/00-init.sql
+      - ./deploy/docker-init/db/postgresql.conf:/etc/postgresql/postgresql.conf
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  syntra:
+    image: oven/bun:1-alpine
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-7130}:${PORT:-7130}"
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      DENO_RUNTIME_URL: http://deno:7133
+    volumes:
+      - .:/app
+      - bun_modules:/app/node_modules
+    command: sh -c "bun install && bun run dev"
+    restart: unless-stopped
+
+  deno:
+    image: denoland/deno:alpine-2.0.6
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "7133:7133"
+    environment:
+      PORT: 7133
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-syntra}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      WORKER_TIMEOUT_MS: 60000
+    volumes:
+      - ./functions:/app
+    command: run --allow-all server.ts
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  bun_modules:

@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@syntra/shared": ["../shared/src"],
+      "@syntra/shared/*": ["../shared/src/*"]
+    },
+    "noEmit": true
+  },
+  "include": ["src"]
+}
